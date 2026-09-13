@@ -4,11 +4,14 @@
 
 <!-- meta: {"order":35,"tags":["radio","addressing"],"updated":"2026-09-13"} -->
 
-**Status:** proposed 2026-09-13, not yet implemented. Once adopted it replaces
-the mapping in pxt-nezha-diffdrive
+**Status:** adopted 2026-09-13 by microbit-radio-relay 0.20260913.2 — the relay
+firmware's `!N <name>` / `!N?` and `mbrelay`'s name registry compute this map, both
+pass the D2 digest below, and it is deployed on the torture relay host. Not yet
+adopted by pxt-nezha-diffdrive, whose
 [`docs/radio-addressing.md`](https://github.com/League-Robotics/pxt-nezha-diffdrive/blob/master/docs/radio-addressing.md)
-(`channel = 25 + 2*(n % 25)`). The name decoding is the same as before; only
-the step from number to channel and group changes.
+still specifies the previous mapping (`channel = 25 + 2*(n % 25)`), nor by this
+repo's fleet configs. The name decoding is the same as before; only the step from
+number to channel and group changes.
 
 ## Why change
 
@@ -181,5 +184,5 @@ address. The config override covers this case too.
 | repo | change |
 |---|---|
 | pxt-nezha-diffdrive | `docs/radio-addressing.md` and the vectors file; `make_deploy.derive_radio_from_name()` and the "is this a name-derived channel" check (currently odd 25–73) |
-| microbit-radio-relay | `!N <name>` / `!N?` in `RadioRelay.cpp`, `mbrelay.naming` |
+| microbit-radio-relay | **Done** (0.20260913.2): `!N <name>` / `!N?` from `source/relay/naming.h`, `mbrelay.naming` and the registry's defaults; both checked against D2 |
 | radio-robot-lib | fleet configs in `config/robots/*.json`; the `radio_channel` description in `robot_config.schema.json` (currently "odd values 25..73") |
