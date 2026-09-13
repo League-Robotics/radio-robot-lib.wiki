@@ -17,7 +17,7 @@ Code: <https://github.com/League-Robotics/radio-robot-lib>
 - [Overview](https://github.com/League-Robotics/radio-robot-lib/wiki/overview) — what the library is, what ships in it, and how its layers stack. **Start here.**
 - [Specification](https://github.com/League-Robotics/radio-robot-lib/wiki/specification) — consolidated index of every normative rule, each cited back to the canonical doc that owns it.
 - [Protocol](https://github.com/League-Robotics/radio-robot-lib/wiki/protocol) — the v6 ASCII line grammar, handler, adapter contract, and sequence-id reliability layer. The wire authority.
-- [Radio addressing](https://github.com/League-Robotics/radio-robot-lib/wiki/radio-addressing) — channel and group from the 32-bit device ID by modulo: channels 11–83, groups 15–255. Proposed; replaces the name-based scheme.
+- [Radio addressing](https://github.com/League-Robotics/radio-robot-lib/wiki/radio-addressing) — channel and group from the board's name, decoded to a number and reduced by modulo: channels 11–83, groups 15–255. Proposed; replaces the name-based scheme.
 - [Motion API](https://github.com/League-Robotics/radio-robot-lib/wiki/motion-api) — the six motion operations a program calls, and the three ways they can be executed.
 - [DiffDrive](https://github.com/League-Robotics/radio-robot-lib/wiki/diffdrive) — the differential-drive wheel kernel: the control law, its caller contract, and its fidelity gate.
 - [WiFi link](https://github.com/League-Robotics/radio-robot-lib/wiki/wifi-link) — dual-plane TCP-REPL + UDP-protocol over one AT module, as measured on the bench.

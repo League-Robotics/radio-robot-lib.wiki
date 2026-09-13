@@ -1,34 +1,45 @@
-# Radio addressing — channel and group from the device ID
+# Radio addressing — channel and group from the board's name
 
-> How a micro:bit's radio channel and group come from its 32-bit nRF device ID: channels 11–83, groups 15–255, both by modulo.
+> How a micro:bit's radio channel and group come from its five-letter name: decode the name to a number, then take it modulo 73 for channels 11–83 and modulo 241 for groups 15–255.
 
 <!-- meta: {"order":35,"tags":["radio","addressing"],"updated":"2026-09-13"} -->
 
 **Status:** proposed 2026-09-13, not yet implemented. Once adopted it replaces
-the name-based scheme in pxt-nezha-diffdrive
+the mapping in pxt-nezha-diffdrive
 [`docs/radio-addressing.md`](https://github.com/League-Robotics/pxt-nezha-diffdrive/blob/master/docs/radio-addressing.md)
-(`channel = 25 + 2*(base5(name) % 25)`).
+(`channel = 25 + 2*(n % 25)`). The name decoding is the same as before; only
+the step from number to channel and group changes.
 
 ## Why change
 
-The name-based scheme has only **25 channels** (odd, 25–73). Its (channel, group)
+The old mapping has only **25 channels** (odd, 25–73). Its (channel, group)
 *pairs* never repeat, but that isn't what counts. `channel` is the actual radio
 frequency (`uBit.radio.setFrequencyBand`, 2400 + ch MHz). `group` is only a filter
 applied after a packet is received. Two robots with the same channel and different
 groups can still tell their traffic apart, but they **share the air and split the
-bandwidth**. With 25 channels that happens early: two boards in the current fleet
-already share channel 37.
+bandwidth**. With 25 channels that happens early: vevov and togov both have
+channel 37 today.
 
-This scheme uses every legal channel from 11 up, so the same fleet spreads across
-**73 channels** instead of 25.
+This mapping uses every legal channel from 11 up: **73 channels** instead of 25.
 
 ## The map
 
-```
-id      = NRF_FICR->DEVICEID[1], as an UNSIGNED 32-bit integer (0 .. 2^32-1)
+A micro:bit's name is its nRF device ID modulo 3125, written in base 5. Decode
+the name back to that number `n`, then reduce `n`:
 
-channel = 11 + (id % 73)        # 11 .. 83
-group   = 15 + (id % 241)       # 15 .. 255
+```
+consonants (letters 0, 2, 4)   z v g p t  = 0 1 2 3 4
+vowels     (letters 1, 3)      u o i e a  = 0 1 2 3 4
+
+normalize:  trim ASCII whitespace; map A-Z to a-z
+accept:     ^[zvgpt][uoiea][zvgpt][uoiea][zvgpt]$     (raise on anything else)
+
+n = 0
+for p in 0..4:
+    n = n * 5 + index_in_alphabet(name[p])       # n in 0..3124; name[0] is MOST significant
+
+channel = 11 + (n % 73)                          # 11 .. 83
+group   = 15 + (n % 241)                         # 15 .. 255
 ```
 
 | | range | count | why this range |
@@ -36,81 +47,106 @@ group   = 15 + (id % 241)       # 15 .. 255
 | channel | 11–83 | 73 | 0–10 reserved (legacy hand-allocated 3/4/5, MakeCode default 7). 83 is the top of the 2.4 GHz ISM band (2483 MHz). |
 | group | 15–255 | 241 | 0–14 reserved (MakeCode default 0, relay `!C` group 10). 255 is `setGroup`'s maximum. |
 
-Use the device ID, not the five-letter name. The name is only `id % 3125`, which
-throws away information the channel needs.
+Every intermediate value is non-negative and at most 3124, so the arithmetic is
+identical in MakeCode static TypeScript, C++ and Python. There are no negative
+numbers and no need for unsigned types. Anyone who knows a board's name can work
+out its address offline, with no registry.
 
-### Rules an implementation must follow
+### Reverse (address → name)
 
-1. **Treat the ID as unsigned.** MakeCode's `control.deviceSerialNumber()` and
-   CODAL's `microbit_serial_number()` return a **signed** int32. Four of the seven
-   boards in the fleet have IDs ≥ 2³¹ and so read as negative. A plain `%` on a
-   negative number gives a negative remainder: gopiv would get channel
-   11 + (−48) = **−37**. See the int32-safe version below.
-2. **The channel maximum is 83, not 100.** CODAL's `setFrequencyBand` accepts
-   bands up to 100, but 2484–2500 MHz is outside the ISM band. Never emit
-   channels above 83.
-3. **The two moduli must be coprime.** 73 and 241 are both prime, so by the
-   Chinese remainder theorem the pair is uniform over all 73 × 241 = 17,593
-   combinations. If a range changes later, keep the counts coprime. With 72 and
-   240, for example (gcd 24), only 720 distinct pairs would ever occur.
+Used by `!N?` readback and diagnostics.
 
-### int32-safe form (MakeCode static TypeScript, or C with `int`)
-
-```typescript
-// k = 2^32 mod m: 32 for m = 73, 15 for m = 241
-function umod(x: number, m: number, k: number): number {
-    let r = x % m
-    if (r < 0) r += m
-    if (x < 0) r = (r + k) % m      // x is really x + 2^32
-    return r
-}
-const id = control.deviceSerialNumber()
-const channel = 11 + umod(id, 73, 32)
-const group   = 15 + umod(id, 241, 15)
+```
+reject unless 11 <= channel <= 83 and 15 <= group <= 255
+c = channel - 11                                  # 0 .. 72
+g = group - 15                                    # 0 .. 240
+n = c + 73 * (((g - c + 241) * 208) % 241)        # 208 = 73^-1 mod 241
+reject unless n < 3125                            # most pairs belong to no name
+for p = 4 down to 0:  name[p] = alphabet(p)[n % 5];  n = n / 5
 ```
 
-No intermediate value exceeds int32. In C/C++, cast to `uint32_t` and use `%`
-directly. In Python, IDs are already non-negative.
+`g - c + 241` is always positive (169 to 481), and the largest product is
+481 × 208 = 100,048, so int32 is enough. Only 3,125 of the 17,593 possible pairs
+correspond to a name; any other pair has no name and must be rejected.
+
+## Properties
+
+Checked by computer across all 3125 names.
+
+- **3125 names → 3125 distinct (channel, group) pairs.** This holds because 73 and
+  241 are coprime and 3125 < 73 × 241 (Chinese remainder theorem). If a range is
+  ever changed, keep the two counts coprime and their product above 3125.
+- **Channels are close to evenly used:** 43 names on each of channels 11–69 and 42
+  on each of 70–83.
+- **Groups likewise:** 13 names on each of groups 15–247 and 12 on each of 248–255.
+- **Never emits channels 0–10 or groups 0–14**, so it stays clear of the legacy
+  fleet convention, MakeCode's unconfigured default and the relay's `!C` space.
+- A relay has no address of its own. It tunes to the robot it's serving.
+
+### Conformance digests
+
+Same method as the old spec: for `n = 0..3124` in order, emit one line per name,
+UTF-8, and take the sha256 of the concatenation.
+
+| digest | line format | sha256 |
+|---|---|---|
+| **D2 (the gate)** | `<name>,<channel>,<group>,<decode(name)>,<reverse(channel,group)>\n` | `305d6ee08cfae978fe13e1179c6047a56e1b0b1abe23c2cb757f01461cf2d35f` |
+| D1 (forward only) | `<name>,<channel>,<group>\n` | `c22691f1c47bed3ac5317119487a30ea8fd0224d61c50bba551b1e624b548a84` |
+
+D2 is the one to pass. D1 never calls `decode` or `reverse`, so it only helps narrow
+down a failure: if D1 passes and D2 fails, the bug is in `decode` or `reverse`.
+
+**Diagnostics for the common bug** (reading the name's letters in the wrong order):
+
+| symptom | digest |
+|---|---|
+| D1 equals this → your encoder is little-endian | `3ce51760e5f7f692c86a83af02a87a537e0de318b94fe0c73259612e68a8867b` |
+| D2 equals this → only your decoder is little-endian | `df3d1db0a2a8298ac6de1c118570e990221f0861b7b028e6f3947acb748ef1ba` |
+
+To test by hand, use `zuzuv` or `zotuz`. Names that read the same backwards
+(`zuzuz`, `tatat`, `zavaz`) can't catch the wrong-order bug.
 
 ## Vectors
 
-The current fleet (device IDs read from silicon, `config/robots/devices.json`):
+The fleet:
 
-| name | role | device_id | as int32 | channel | group | old ch/grp |
-|---|---|---|---|---|---|---|
-| zeguz | robot | 4227700425 | −67266871 | 44 | 115 | 25/19 |
-| zetuv | robot | 1468666101 | 1468666101 | 63 | 66 | 27/21 |
-| vevov | robot | 1198504156 | 1198504156 | 22 | 85 | 37/43 |
-| tovez | robot | 2314287040 | −1980680256 | 25 | 205 | 55/108 |
-| gopiv | bench rig | 2175407711 | −2119559585 | 57 | 18 | 47/60 |
-| getez | relay | 1784514240 | 1784514240 | 51 | 112 | 55/71 |
-| zavaz | relay | 4076631795 | −218335501 | 23 | 166 | 65/23 |
+| name | role | n | channel | group | old ch/grp |
+|---|---|---|---|---|---|
+| zeguz | robot | 425 | 71 | 199 | 25/19 |
+| zetuv | robot | 476 | 49 | 250 | 27/21 |
+| vevov | robot | 1031 | 20 | 82 | 37/43 |
+| tovez | robot | 2665 | 48 | 29 | 55/108 |
+| togov | robot (label only, never probed) | 2681 | 64 | 45 | 37/109 |
+| vevav | robot | 1046 | 35 | 97 | 67/43 |
+| gopiv | bench rig | 1461 | 12 | 30 | 47/60 |
+| getez | relay | 1740 | 72 | 68 | 55/71 |
+| zavaz | relay | 545 | 45 | 78 | 65/23 |
+
+No two robots share a channel under this map. Under the old map, vevov and togov
+share 37.
 
 Edge cases:
 
-| id | as int32 | channel | group |
+| name | n | channel | group |
 |---|---|---|---|
-| 0 | 0 | 11 | 15 |
-| 72 | 72 | 83 | 87 |
-| 73 | 73 | 11 | 88 |
-| 240 | 240 | 32 | 255 |
-| 241 | 241 | 33 | 15 |
-| 17592 | 17592 | 83 | 255 |
-| 2147483647 | 2147483647 | 26 | 142 |
-| 2147483648 | −2147483648 | 27 | 143 |
-| 4294967295 | −1 | 42 | 29 |
+| zuzuz | 0 | 11 | 15 |
+| zuzuv | 1 | 12 | 16 |
+| zugag | 72 | 83 | 87 |
+| zugap | 73 | 11 | 88 |
+| zotuz | 225 | 17 | 240 |
+| zotez | 240 | 32 | 255 |
+| zotev | 241 | 33 | 15 |
+| tatat | 3124 | 69 | 247 |
 
-Use the IDs at or above 2³¹ to test rule 1. An implementation that uses a signed
-`%` passes every row with a positive int32 and fails the others.
-
-A relay has no address of its own. It tunes to the robot it's serving, so relay
-rows are for reference only.
+Reject: `gauti`, `vevo`, `vevovv`, `aeiou`, `""`, `TOVEZZ`. Accept as equal to
+`vevov`: `VEVOV`, `" vevov "`. A pair with no name, such as channel 11 / group 16,
+must be rejected by `reverse`.
 
 ## Known limitations
 
-**Channels still collide, just less often.** A modulo spreads IDs evenly but
-doesn't prevent collisions. The chance that at least two of N robots share a
-channel:
+**Channels still collide, just less often.** Spreading 3125 names over 73
+channels doesn't prevent collisions. The chance that at least two of N robots
+share a channel:
 
 | robots | old (25 ch) | new (73 ch) |
 |---|---|---|
@@ -120,32 +156,30 @@ channel:
 | 15 | ~100% | 79% |
 | 20 | ~100% | 94% |
 
-A full (channel, group) collision is rare: about 1% at 20 robots. So a shared
-channel costs bandwidth but not addressability. The robot's config
-(`connection.radio_channel` / `radio_group`) stays authoritative in
-`make_deploy`, so when two boards do collide, one can be moved by hand. The
-deploy tool should warn when a derived channel is already in use in the registry.
-
-**The name no longer gives you the address.** Under the old scheme, anyone who
-knew a board's name could work out its address offline. That's no longer true,
-because the name keeps only `id % 3125`. Anything that goes from name to address
-now needs the full device ID. That ID appears in every board's announcement
-(`DEVICE:NEZHA2:robot:gopiv:2175407711`) and in `devices.json`. Affected:
-
-- microbit-radio-relay `!N <name>` and `!N?` (`RadioRelay.cpp`, `mbrelay.naming`):
-  must take a device ID or look one up.
-- pxt-nezha-diffdrive `make_deploy.derive_radio_from_name()`: must derive from
-  `device_id`.
-- Boards with no recorded device ID (togov, vevav) can't be addressed until
-  they've been probed.
+A shared channel costs bandwidth but not addressability, because pairs are
+always unique. The robot's config (`connection.radio_channel` /
+`radio_group`) stays authoritative in `make_deploy`, so when two boards do
+collide, one can be moved by hand. The deploy tool should warn when a derived
+channel is already in use in the registry.
 
 **Adjacent channels are 1 MHz apart.** The radio runs Nordic 1 Mbit mode
-(`RADIO_MODE_MODE_Nrf_1Mbit`), which takes up about 1 MHz. The old scheme used
-only odd channels (2 MHz spacing, as BLE does). With consecutive channels, two
-robots one channel apart will leak some energy into each other's receivers. This
-is much milder than sharing a channel, but it's more than zero. Using only odd
-channels would fix it, but leaves just 37 channels (74% collision chance at 10
-robots).
+(`RADIO_MODE_MODE_Nrf_1Mbit`), which takes up about 1 MHz. The old mapping used
+only odd channels (2 MHz spacing, as BLE does). With consecutive channels, robots
+one channel apart will leak some energy into each other's receivers. tovez (48)
+and zetuv (49) are one apart. This is much milder than sharing a channel, but
+it's more than zero.
 
 **Wi-Fi overlap.** Channels 11–83 fall on top of Wi-Fi channels 1, 6 and 11. The
-old range (25–73) overlapped 6 and 11 too, so this is only slightly worse.
+old range (25–73) overlapped 6 and 11 too.
+
+**Two boards can share a name.** The name keeps only 3125 of the 2³² possible
+device IDs, so two boards occasionally get the same name and therefore the same
+address. The config override covers this case too.
+
+## What has to change
+
+| repo | change |
+|---|---|
+| pxt-nezha-diffdrive | `docs/radio-addressing.md` and the vectors file; `make_deploy.derive_radio_from_name()` and the "is this a name-derived channel" check (currently odd 25–73) |
+| microbit-radio-relay | `!N <name>` / `!N?` in `RadioRelay.cpp`, `mbrelay.naming` |
+| radio-robot-lib | fleet configs in `config/robots/*.json`; the `radio_channel` description in `robot_config.schema.json` (currently "odd values 25..73") |
